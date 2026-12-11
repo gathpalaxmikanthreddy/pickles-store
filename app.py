@@ -106,13 +106,11 @@ def enforce_session_roles():
 
     if session.get("admin_logged_in"):
         session.pop("user_mobile", None)
-        session.pop("register_challenge_id", None)
         session.pop("reset_challenge_id", None)
         return None
 
     if session.get("user_mobile"):
         session.pop("admin_logged_in", None)
-        session.pop("register_challenge_id", None)
         session.pop("reset_challenge_id", None)
 
     return None
@@ -1192,40 +1190,49 @@ def register():
                 error="Please enter a valid 10-digit mobile number."
             )
 
-        customer = Customer.query.filter_by(
-            mobile=mobile
-        ).first()
+        try:
+            customer = Customer.query.filter_by(
+                mobile=mobile
+            ).first()
 
-        if customer and customer.password:
-            return render_template(
-                "register.html",
-                error="This mobile number is already registered. Please login."
+            if customer and customer.password:
+                return render_template(
+                    "register.html",
+                    error="This mobile number is already registered. Please login."
+                )
+
+            old_challenge_id = session.get("register_challenge_id")
+            old_challenge = (
+                db.session.get(OTPChallenge, old_challenge_id)
+                if old_challenge_id
+                else None
             )
 
-        old_challenge_id = session.get("register_challenge_id")
-        clear_otp_session("register")
-        old_challenge = (
-            db.session.get(OTPChallenge, old_challenge_id)
-            if old_challenge_id
-            else None
-        )
-        if old_challenge:
-            db.session.delete(old_challenge)
+            otp = str(secrets.randbelow(900000) + 100000)
+            challenge_id = secrets.token_urlsafe(32)
+            challenge = OTPChallenge(
+                id=challenge_id,
+                purpose="register",
+                mobile=mobile,
+                otp_digest=otp_digest(otp),
+                expires_at=datetime.now() + timedelta(minutes=5),
+                registration_name=name,
+                registration_address=address,
+                registration_password=generate_password_hash(password),
+            )
+            if old_challenge:
+                db.session.delete(old_challenge)
+            db.session.add(challenge)
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            app.logger.exception("Unable to create registration OTP challenge.")
+            return render_template(
+                "register.html",
+                error="Unable to start registration due to a database error. Please try again."
+            )
 
-        otp = str(secrets.randbelow(900000) + 100000)
-        challenge_id = secrets.token_urlsafe(32)
-        challenge = OTPChallenge(
-            id=challenge_id,
-            purpose="register",
-            mobile=mobile,
-            otp_digest=otp_digest(otp),
-            expires_at=datetime.now() + timedelta(minutes=5),
-            registration_name=name,
-            registration_address=address,
-            registration_password=generate_password_hash(password),
-        )
-        db.session.add(challenge)
-        db.session.commit()
+        clear_otp_session("register")
         session["register_challenge_id"] = challenge_id
 
         message = (
@@ -1234,18 +1241,87 @@ def register():
         )
 
         if not send_sms("+91" + mobile, message):
-            db.session.delete(challenge)
-            db.session.commit()
-            clear_otp_session("register")
-
             return render_template(
                 "register.html",
-                error="Unable to send OTP. Please try again."
+                error="Unable to send OTP. Your registration details are saved; try sending the OTP again.",
+                otp_pending=True,
             )
 
         return redirect("/verify-registration-otp")
 
-    return render_template("register.html")
+    return render_template(
+        "register.html",
+        otp_pending=bool(session.get("register_challenge_id")),
+    )
+
+
+@app.route(
+    "/resend-registration-otp",
+    methods=["POST"]
+)
+@limiter.limit("3 per hour", methods=["POST"])
+def resend_registration_otp():
+    challenge_id = session.get("register_challenge_id")
+    try:
+        challenge = (
+            db.session.get(OTPChallenge, challenge_id)
+            if challenge_id
+            else None
+        )
+    except SQLAlchemyError:
+        db.session.rollback()
+        app.logger.exception("Unable to load pending registration OTP.")
+        return render_template(
+            "register.html",
+            error="Unable to resend OTP due to a database error. Please try again.",
+            otp_pending=True,
+        )
+    if (
+        not challenge
+        or challenge.purpose != "register"
+        or not challenge.registration_password
+    ):
+        clear_otp_session("register")
+        return render_template(
+            "register.html",
+            error="Your pending registration has expired. Please enter your details again."
+        )
+
+    otp = str(secrets.randbelow(900000) + 100000)
+    new_otp_digest = otp_digest(otp)
+    while hmac.compare_digest(new_otp_digest, challenge.otp_digest):
+        otp = str(secrets.randbelow(900000) + 100000)
+        new_otp_digest = otp_digest(otp)
+
+    mobile = challenge.mobile
+    challenge.otp_digest = new_otp_digest
+    challenge.expires_at = datetime.now() + timedelta(minutes=5)
+    challenge.attempts = 0
+    challenge.verified = False
+
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        app.logger.exception("Unable to refresh registration OTP challenge.")
+        return render_template(
+            "register.html",
+            error="Unable to resend OTP due to a database error. Please try again.",
+            otp_pending=True,
+        )
+
+    message = (
+        f"Your PICKELS STORE registration OTP is {otp}. "
+        "Do not share this OTP with anyone."
+    )
+    if not send_sms("+91" + mobile, message):
+        return render_template(
+            "register.html",
+            error="Unable to send OTP. Your registration details are saved; try again.",
+            otp_pending=True,
+        )
+
+    return redirect("/verify-registration-otp")
 
 
 # --------------------------------------------------
@@ -1260,24 +1336,32 @@ def register():
 def verify_registration_otp():
 
     challenge_id = session.get("register_challenge_id")
-    challenge = (
-        db.session.get(OTPChallenge, challenge_id)
-        if challenge_id
-        else None
-    )
+    try:
+        challenge = (
+            db.session.get(OTPChallenge, challenge_id)
+            if challenge_id
+            else None
+        )
+    except SQLAlchemyError:
+        db.session.rollback()
+        app.logger.exception("Unable to load registration OTP challenge.")
+        return render_template(
+            "verify_registration_otp.html",
+            error="Unable to verify OTP due to a database error. Please try again."
+        )
     if not challenge or challenge.purpose != "register":
         clear_otp_session("register")
-        return redirect("/register")
+        return render_template(
+            "register.html",
+            error="Your pending registration has expired. Please enter your details again."
+        )
 
     if request.method == "POST":
 
         if datetime.now() >= challenge.expires_at:
-            db.session.delete(challenge)
-            db.session.commit()
-            clear_otp_session("register")
             return render_template(
                 "verify_registration_otp.html",
-                error="OTP expired. Please register again."
+                error="OTP expired. Please request a new one."
             )
 
         entered_otp = request.form.get(
@@ -1286,12 +1370,9 @@ def verify_registration_otp():
         ).strip()
 
         if challenge.attempts >= 5:
-            db.session.delete(challenge)
-            db.session.commit()
-            clear_otp_session("register")
             return render_template(
                 "verify_registration_otp.html",
-                error="Too many incorrect attempts. Please register again."
+                error="Too many incorrect attempts. Please request a new OTP."
             )
 
         if not hmac.compare_digest(
@@ -1299,7 +1380,15 @@ def verify_registration_otp():
             challenge.otp_digest,
         ):
             challenge.attempts += 1
-            db.session.commit()
+            try:
+                db.session.commit()
+            except SQLAlchemyError:
+                db.session.rollback()
+                app.logger.exception("Unable to record registration OTP attempt.")
+                return render_template(
+                    "verify_registration_otp.html",
+                    error="Unable to verify OTP due to a database error. Please try again."
+                )
 
             return render_template(
                 "verify_registration_otp.html",
@@ -1311,30 +1400,59 @@ def verify_registration_otp():
         address = challenge.registration_address or ""
         password_hash = challenge.registration_password
         if not password_hash:
+            try:
+                db.session.delete(challenge)
+                db.session.commit()
+            except SQLAlchemyError:
+                db.session.rollback()
+                app.logger.exception("Unable to remove incomplete registration OTP.")
+                return render_template(
+                    "verify_registration_otp.html",
+                    error="Unable to complete registration due to a database error. Please try again."
+                )
+            clear_otp_session("register")
+            return render_template(
+                "register.html",
+                error="Your pending registration is incomplete. Please enter your details again."
+            )
+
+        try:
+            customer = Customer.query.filter_by(
+                mobile=mobile
+            ).first()
+
+            if customer and customer.password:
+                db.session.delete(challenge)
+                db.session.commit()
+                clear_otp_session("register")
+                return render_template(
+                    "register.html",
+                    error="This mobile number is already registered. Please login."
+                )
+
+            if customer:
+                customer.name = name
+                customer.address = address
+                customer.password = password_hash
+            else:
+                customer = Customer(
+                    name=name,
+                    mobile=mobile,
+                    address=address,
+                    password=password_hash,
+                )
+                db.session.add(customer)
+
             db.session.delete(challenge)
             db.session.commit()
-            clear_otp_session("register")
-            return redirect("/register")
-
-        customer = Customer.query.filter_by(
-            mobile=mobile
-        ).first()
-
-        if customer:
-            customer.name = name
-            customer.address = address
-            customer.password = password_hash
-        else:
-            customer = Customer(
-                name=name,
-                mobile=mobile,
-                address=address,
-                password=password_hash,
+        except SQLAlchemyError:
+            db.session.rollback()
+            app.logger.exception("Unable to create verified customer account.")
+            return render_template(
+                "verify_registration_otp.html",
+                error="Unable to complete registration due to a database error. Please try again."
             )
-            db.session.add(customer)
 
-        db.session.delete(challenge)
-        db.session.commit()
         clear_otp_session("register")
         session.clear()
         session["user_mobile"] = mobile

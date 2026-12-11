@@ -216,6 +216,13 @@
                 ⏱️ OTP is valid for 5 minutes.
             </div>
 
+            <form method="POST" action="/resend-registration-otp">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="otp-button">
+                    📱 Resend OTP
+                </button>
+            </form>
+
             <a href="/register" class="back-link">
                 ← Back to Registration
             </a>

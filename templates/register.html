@@ -247,6 +247,15 @@
                 </div>
             {% endif %}
 
+            {% if otp_pending %}
+                <form method="POST" action="/resend-registration-otp">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="register-button">
+                        📱 Retry Sending OTP
+                    </button>
+                </form>
+            {% endif %}
+
 
             <form method="POST">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
