@@ -672,14 +672,14 @@
 
                                 <span class="item-img-wrap">
                                     <img
-                                        src="/static/images/{{ item.image|default('mango-pickle.png', true) }}"
+                                        src="{{ product_image_url(item.image) }}"
                                         alt="{{ item.name|default('Product', true) }}"
                                         class="item-img"
                                         width="72"
                                         height="72"
                                         loading="lazy"
                                         decoding="async"
-                                        data-fallback-image="/static/images/mango-pickle.png"
+                                        data-hide-on-error
                                     >
                                 </span>
 
@@ -1022,14 +1022,14 @@
 
                                 <span class="item-img-wrap">
                                     <img
-                                        src="/static/images/{{ item.image|default('mango-pickle.png', true) }}"
+                                        src="{{ product_image_url(item.image) }}"
                                         alt="{{ item.name|default('Product', true) }}"
                                         class="item-img"
                                         width="72"
                                         height="72"
                                         loading="lazy"
                                         decoding="async"
-                                        data-fallback-image="/static/images/mango-pickle.png"
+                                        data-hide-on-error
                                     >
                                 </span>
 

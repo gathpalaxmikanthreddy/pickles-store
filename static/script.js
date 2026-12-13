@@ -1,5 +1,11 @@
 ﻿let cart = JSON.parse(localStorage.getItem("cart")) || [];
 
+function getProductImageUrl(image) {
+    if (!image) return "/static/images/mango-pickle.png";
+    if (/^https?:\/\//i.test(image) || image.startsWith("/")) return image;
+    return "/product-images/" + encodeURIComponent(image);
+}
+
 function getCsrfHeaders() {
     const token = document.querySelector('meta[name="csrf-token"]')?.content;
     return token ? { "X-CSRFToken": token } : {};
@@ -85,7 +91,7 @@ function animateCartFlight(source, image) {
     flyer.height = 52;
     flyer.setAttribute("aria-hidden", "true");
     flyer.src = productImage?.currentSrc ||
-        (image ? "/static/images/" + encodeURIComponent(image) : "");
+        (image ? getProductImageUrl(image) : "");
     if (!flyer.src) return;
 
     flyer.style.left = sourceRect.left + sourceRect.width / 2 - 26 + "px";
@@ -132,7 +138,6 @@ function renderCartDrawer() {
         row.className = "cart-drawer__item";
 
         const image = document.createElement("img");
-        image.src = "/static/images/" + encodeURIComponent(item.image || "mango-pickle.png");
         image.alt = item.name || "Pickle";
         image.width = 72;
         image.height = 72;
@@ -141,7 +146,12 @@ function renderCartDrawer() {
         image.dataset.hideOnError = "true";
         const imageFrame = document.createElement("span");
         imageFrame.className = "cart-drawer__image";
-        imageFrame.appendChild(image);
+        if (item.image) {
+            image.src = getProductImageUrl(item.image);
+            imageFrame.appendChild(image);
+        } else {
+            imageFrame.classList.add("image-failed");
+        }
 
         const details = document.createElement("div");
         const name = document.createElement("h3");
@@ -350,7 +360,7 @@ function addToCart(name, price, image, stock, quantity) {
             name: name,
             price: Number(price),
             quantity: requestedQuantity,
-            image: image || "mango-pickle.png",
+            image: image,
             stock: stock
         });
     }
@@ -418,7 +428,7 @@ function displayCart() {
 
         total += subtotal;
 
-        const image = item.image || "mango-pickle.png";
+        const image = item.image || "";
 
         let stockMessage = "";
 
@@ -489,7 +499,7 @@ function displayCart() {
                 <div class="cart-product-image">
 
                             <img
-                                src="/static/images/${encodeURIComponent(image)}"
+                                src="${getProductImageUrl(image)}"
                         alt="${item.name}"
                                 width="180"
                                 height="180"
@@ -741,14 +751,18 @@ function displayCheckout() {
         const imageFrame = document.createElement("span");
         imageFrame.className = "checkout-item__image";
         const image = document.createElement("img");
-        image.src = "/static/images/" + encodeURIComponent(item.image || "mango-pickle.png");
         image.alt = item.name || "Pickle";
         image.width = 72;
         image.height = 72;
         image.loading = "lazy";
         image.decoding = "async";
         image.dataset.hideOnError = "true";
-        imageFrame.appendChild(image);
+        if (item.image) {
+            image.src = getProductImageUrl(item.image);
+            imageFrame.appendChild(image);
+        } else {
+            imageFrame.classList.add("image-failed");
+        }
 
         const description = document.createElement("p");
         const name = document.createElement("strong");

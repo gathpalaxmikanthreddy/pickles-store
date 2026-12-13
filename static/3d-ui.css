@@ -1401,8 +1401,12 @@ body:not(.storefront-home) textarea:focus-visible {
         inset: 0;
         display: grid;
         place-items: center;
-        content: "🥒";
-        font-size: clamp(30px, 8vw, 64px);
+        padding: 8px;
+        color: #5d6259;
+        content: "Image unavailable";
+        font-size: 13px;
+        line-height: 1.4;
+        text-align: center;
     }
 
     .checkout-item {
@@ -4436,4 +4440,33 @@ body.storefront-home .product-card:hover .product-image img {
     .cart-drawer__actions {
         grid-template-columns: 1fr;
     }
+}
+.flash-messages {
+    display: grid;
+    gap: 10px;
+    margin: 0 0 20px;
+}
+
+.flash-message {
+    padding: 12px 16px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+}
+
+.flash-message-warning {
+    color: #664d03;
+    background: #fff3cd;
+    border-color: #ffecb5;
+}
+
+.flash-message-error {
+    color: #721c24;
+    background: #f8d7da;
+    border-color: #f5c6cb;
+}
+
+.flash-message-success {
+    color: #155724;
+    background: #d4edda;
+    border-color: #c3e6cb;
 }

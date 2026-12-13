@@ -4,13 +4,26 @@ import random
 import hashlib
 import hmac
 import secrets
+import re
 from datetime import date, datetime, timedelta
 from uuid import uuid4
 
 import requests
 import razorpay
 from dotenv import load_dotenv
-from flask import Flask, Response, flash, g, jsonify, redirect, render_template, request, session
+from flask import (
+    Flask,
+    Response,
+    abort,
+    flash,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+)
 from flask_sqlalchemy import SQLAlchemy
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
@@ -19,6 +32,7 @@ from sqlalchemy import inspect, or_, text
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
+
 
 load_dotenv()
 
@@ -172,7 +186,11 @@ if trusted_proxy_hops:
 # IMAGE UPLOAD SETTINGS
 # --------------------------------------------------
 
-UPLOAD_FOLDER = os.path.join(app.root_path, "static", "images")
+UPLOAD_FOLDER = os.getenv("UPLOAD_FOLDER") or os.path.join(
+    app.root_path,
+    "static",
+    "images",
+)
 
 ALLOWED_IMAGE_EXTENSIONS = {
     "png",
@@ -182,11 +200,30 @@ ALLOWED_IMAGE_EXTENSIONS = {
 }
 
 MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5 MB
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+SUPABASE_STORAGE_BUCKET = (
+    os.getenv("SUPABASE_STORAGE_BUCKET")
+    or os.getenv("SUPABASE_BUCKET")
+    or "product-images"
+).strip()
+
+
+def valid_supabase_bucket_name(bucket):
+    return bool(bucket and re.fullmatch(r"[A-Za-z0-9._-]+", bucket))
+
+
+def valid_supabase_url(url):
+    return bool(url and url.startswith("https://"))
 
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 app.config["MAX_CONTENT_LENGTH"] = MAX_IMAGE_SIZE
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+if IS_PRODUCTION and not os.getenv("UPLOAD_FOLDER"):
+    app.logger.warning(
+        "UPLOAD_FOLDER is not configured; uploaded images may be lost on redeploy."
+    )
 
 db = SQLAlchemy(app)
 
@@ -258,6 +295,121 @@ def allowed_image(filename):
 
     return extension in ALLOWED_IMAGE_EXTENSIONS
 
+
+def image_content_type(path):
+    with open(path, "rb") as image_file:
+        header = image_file.read(12)
+
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if header.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return "image/webp"
+
+    return "application/octet-stream"
+
+
+def validate_image_upload(file):
+    if not file or not file.filename:
+        return None
+
+    if not allowed_image(file.filename):
+        return None
+
+    original_name = secure_filename(file.filename)
+    if not original_name:
+        return None
+
+    extension = original_name.rsplit(".", 1)[1].lower()
+    file.stream.seek(0)
+    header = file.stream.read(MAX_IMAGE_SIZE + 1)
+    file.stream.seek(0)
+
+    if len(header) > MAX_IMAGE_SIZE:
+        return None
+
+    if header.startswith(b"\x89PNG\r\n\x1a\n"):
+        detected_type = "image/png"
+        detected_extension = "png"
+    elif header.startswith(b"\xff\xd8\xff"):
+        detected_type = "image/jpeg"
+        detected_extension = "jpg"
+    elif header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        detected_type = "image/webp"
+        detected_extension = "webp"
+    else:
+        return None
+
+    if extension == "jpeg":
+        extension = "jpg"
+    if extension != detected_extension:
+        return None
+
+    return detected_type, extension, len(header)
+
+
+def upload_image_to_supabase(file, filename, content_type):
+    if (
+        not valid_supabase_url(SUPABASE_URL)
+        or not SUPABASE_SERVICE_ROLE_KEY
+        or not valid_supabase_bucket_name(SUPABASE_STORAGE_BUCKET)
+    ):
+        return None
+
+    object_path = f"products/{filename}"
+    encoded_bucket = requests.utils.quote(
+        SUPABASE_STORAGE_BUCKET,
+        safe="",
+    )
+    encoded_object_path = requests.utils.quote(
+        object_path,
+        safe="/",
+    )
+    upload_url = (
+        f"{SUPABASE_URL}/storage/v1/object/"
+        f"{encoded_bucket}/{encoded_object_path}"
+    )
+    headers = {
+        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+        "apikey": SUPABASE_SERVICE_ROLE_KEY,
+        "Content-Type": content_type,
+        "x-upsert": "true",
+    }
+
+    try:
+        file.stream.seek(0)
+        response = requests.post(
+            upload_url,
+            headers=headers,
+            data=file.stream,
+            timeout=(5, 30),
+        )
+        response.raise_for_status()
+    except requests.Timeout:
+        app.logger.warning("Supabase product image upload timed out.")
+        return None
+    except requests.HTTPError as exc:
+        status_code = (
+            exc.response.status_code
+            if exc.response is not None
+            else "unknown"
+        )
+        app.logger.warning(
+            "Supabase product image upload returned HTTP %s.",
+            status_code,
+        )
+        return None
+    except requests.RequestException:
+        app.logger.warning("Supabase product image upload failed due to a network error.")
+        return None
+
+    return (
+        f"{SUPABASE_URL}/storage/v1/object/public/"
+        f"{encoded_bucket}/{encoded_object_path}"
+    )
+
+
 def save_uploaded_image(file):
     """
     Save an uploaded image into static/images.
@@ -266,32 +418,78 @@ def save_uploaded_image(file):
     or None if the upload is invalid.
     """
 
-    if not file:
-        return None
+    validated = validate_image_upload(file)
+    if not validated:
+        return None, "invalid"
 
-    if not file.filename:
-        return None
-
-    if not allowed_image(file.filename):
-        return None
-
-    original_name = secure_filename(file.filename)
-
-    if not original_name:
-        return None
-
-    extension = original_name.rsplit(".", 1)[1].lower()
-
+    content_type, extension, original_size = validated
     unique_name = f"{uuid4().hex}.{extension}"
+
+    supabase_url = upload_image_to_supabase(
+        file,
+        unique_name,
+        content_type,
+    )
+    if supabase_url:
+        return supabase_url, "stored"
 
     save_path = os.path.join(
         app.config["UPLOAD_FOLDER"],
         unique_name,
     )
 
-    file.save(save_path)
+    try:
+        file.stream.seek(0)
+        if file.stream.tell() != 0:
+            raise OSError("Upload stream did not rewind.")
+    except (AttributeError, OSError, ValueError) as exc:
+        app.logger.warning(
+            "Unable to rewind product image for local fallback (%s).",
+            type(exc).__name__,
+        )
+        return None, "fallback_failed"
 
-    return unique_name
+    try:
+        file.save(save_path)
+        if os.path.getsize(save_path) != original_size:
+            raise OSError("Local image fallback was incomplete.")
+    except (OSError, ValueError) as exc:
+        try:
+            os.remove(save_path)
+        except FileNotFoundError:
+            pass
+        except OSError as cleanup_error:
+            app.logger.warning(
+                "Unable to remove incomplete local product image %s (%s).",
+                save_path,
+                type(cleanup_error).__name__,
+            )
+        app.logger.warning(
+            "Unable to save complete local product image fallback (%s).",
+            type(exc).__name__,
+        )
+        return None, "fallback_failed"
+
+    if (
+        SUPABASE_URL
+        or SUPABASE_SERVICE_ROLE_KEY
+        or SUPABASE_STORAGE_BUCKET
+    ):
+        return unique_name, "fallback"
+    return unique_name, "not-configured"
+
+
+def resolve_product_image_url(image):
+    if not image:
+        return "/static/images/mango-pickle.png"
+    if image.startswith("https://") or image.startswith("http://"):
+        return image
+    if image.startswith("/"):
+        return image
+    return f"/product-images/{requests.utils.quote(image, safe='')}"
+
+
+app.jinja_env.globals["product_image_url"] = resolve_product_image_url
 
 
 @app.errorhandler(413)
@@ -945,6 +1143,28 @@ def home():
         products=products,
         customer=customer,
     )
+
+
+@app.route("/product-images/<path:filename>")
+def product_image(filename):
+    if secure_filename(filename) != filename or not allowed_image(filename):
+        abort(404)
+
+    image_directories = (
+        app.config["UPLOAD_FOLDER"],
+        os.path.join(app.static_folder, "images"),
+    )
+    for image_directory in image_directories:
+        image_path = os.path.join(image_directory, filename)
+        if os.path.isfile(image_path):
+            return send_from_directory(
+                image_directory,
+                filename,
+                mimetype=image_content_type(image_path),
+                max_age=3600,
+            )
+
+    abort(404)
 
 
 @app.route("/sw.js")
@@ -3713,14 +3933,32 @@ def add_product():
 
     if image_file and image_file.filename:
 
-        image = save_uploaded_image(
+        image, image_storage_status = save_uploaded_image(
             image_file
         )
 
         if not image:
+            if image_storage_status == "fallback_failed":
+                flash(
+                    "The image could not be stored completely. Please retry the upload.",
+                    "error",
+                )
 
             return redirect(
                 "/admin/products"
+            )
+
+        if image_storage_status == "fallback":
+            flash(
+                "Cloud image storage is unavailable. "
+                "The image was saved locally and may be lost on redeploy.",
+                "warning",
+            )
+        elif image_storage_status == "not-configured":
+            flash(
+                "Cloud image storage is not configured. "
+                "The image was saved locally and may be lost on redeploy.",
+                "warning",
             )
 
     # ------------------------------------------
@@ -3880,7 +4118,7 @@ def edit_product(product_id):
 
         if image_file and image_file.filename:
 
-            new_image = save_uploaded_image(
+            new_image, image_storage_status = save_uploaded_image(
                 image_file
             )
 
@@ -3890,9 +4128,23 @@ def edit_product(product_id):
                     "edit_product.html",
                     product=product,
                     error=(
-                        "Invalid image. "
-                        "Use PNG, JPG, JPEG or WEBP."
+                        "The image could not be stored completely. Please retry the upload."
+                        if image_storage_status == "fallback_failed"
+                        else "Invalid image. Use PNG, JPG, JPEG or WEBP."
                     ),
+                )
+
+            if image_storage_status == "fallback":
+                flash(
+                    "Cloud image storage is unavailable. "
+                    "The replacement image was saved locally and may be lost on redeploy.",
+                    "warning",
+                )
+            elif image_storage_status == "not-configured":
+                flash(
+                    "Cloud image storage is not configured. "
+                    "The replacement image was saved locally and may be lost on redeploy.",
+                    "warning",
                 )
 
             product.image = new_image

@@ -203,7 +203,7 @@
 
 </style>
 
-    <link rel="stylesheet" href="{{ url_for('static', filename='3d-ui.css', v='20261015-imagefit2') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='3d-ui.css', v='20261213-admin-flash-messages') }}">
 </head>
 
 
@@ -239,13 +239,14 @@
             ✏️ Edit Product
         </h1>
 
+        {% include "_flash_messages.html" %}
 
         <!-- CURRENT PRODUCT IMAGE -->
 
         <div class="product-preview">
 
             <img
-                src="{{ url_for('static', filename='images/' + product.image) }}"
+                src="{{ product_image_url(product.image) }}"
                 alt="{{ product.name }}"
                 width="600"
                 height="750"

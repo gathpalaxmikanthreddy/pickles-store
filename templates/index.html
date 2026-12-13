@@ -11,7 +11,7 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="PICKELS STORE | Homemade Pickles & Traditional Flavours">
 <meta property="og:description" content="Order authentic homemade pickles online with secure checkout and doorstep delivery.">
-<meta property="og:image" content="{{ request.url_root.rstrip('/') }}/static/images/mango-pickle.png">
+<meta property="og:image" content="{{ url_for('static', filename='images/mango-pickle.png', _external=True) }}">
 <meta property="og:url" content="{{ request.url_root.rstrip('/') }}/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="{{ request.url_root.rstrip('/') }}/">
@@ -712,7 +712,7 @@
 
     <link rel="stylesheet"     href="{{ url_for('static', filename='3d-ui.css', v='20261027-mobile-nav-contrast') }}">
     {% if products %}
-        <link rel="preload" as="image" href="{{ url_for('static', filename='images/' + products[0].image) }}">
+        <link rel="preload" as="image" href="{{ product_image_url(products[0].image) }}">
     {% endif %}
 </head>
 
@@ -765,7 +765,7 @@
         <div class="hero-product">
             {% if products %}
                 <img
-                    src="{{ url_for('static', filename='images/' + products[0].image) }}"
+                    src="{{ product_image_url(products[0].image) }}"
                     alt="{{ products[0].name }} pickle"
                     width="600"
                     height="750"
@@ -895,7 +895,7 @@
                 <div class="product-image">
 
                     <img
-                        src="{{ url_for('static', filename='images/' + product.image) }}"
+                        src="{{ product_image_url(product.image) }}"
                         alt="{{ product.name }}"
                         width="600"
                         height="600"
@@ -1274,7 +1274,7 @@
 ========================= -->
 
 <script
-    src="{{ url_for('static', filename='script.js', v='20261016-cart-page') }}"
+    src="{{ url_for('static', filename='script.js', v='20261210-product-images') }}"
 ></script>
 
 <!-- =========================

@@ -386,7 +386,7 @@
             }
         }
     </style>
-    <link rel="stylesheet" href="{{ url_for('static', filename='3d-ui.css', v='20261015-imagefit2') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='3d-ui.css', v='20261213-admin-flash-messages') }}">
 </head>
 
 <body>
@@ -428,6 +428,7 @@
 
         </div>
 
+        {% include "_flash_messages.html" %}
 
         <!-- ADD PRODUCT -->
 
@@ -599,10 +600,11 @@
                             <div class="product-top">
 
 
-                                <div class="product-image">
+                                <div class="product-image{% if not product.image %} image-failed{% endif %}">
 
+                                    {% if product.image %}
                                     <img
-                                        src="{{ url_for('static', filename='images/' + product.image) if product.image else url_for('static', filename='images/mango-pickle.png') }}"
+                                        src="{{ product_image_url(product.image) }}"
                                         alt="{{ product.name }}"
                                         width="360"
                                         height="360"
@@ -610,6 +612,7 @@
                                         decoding="async"
                                         data-hide-on-error
                                     >
+                                    {% endif %}
 
                                 </div>
 

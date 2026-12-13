@@ -354,7 +354,7 @@
 
                                     <div class="item-card__image">
                                         <img
-                                            src="{{ url_for('static', filename='images/' + item.image) }}"
+                                            src="{{ product_image_url(item.image) }}"
                                             alt="{{ item.name }}"
                                             width="120"
                                             height="120"
@@ -366,16 +366,7 @@
 
                                 {% else %}
 
-                                    <div class="item-card__image">
-                                        <img
-                                            src="{{ url_for('static', filename='images/mango-pickle.png') }}"
-                                            alt="{{ item.name }}"
-                                            width="120"
-                                            height="120"
-                                            loading="lazy"
-                                            decoding="async"
-                                            data-hide-on-error
-                                        >
+                                    <div class="item-card__image image-failed" aria-label="Image unavailable">
                                     </div>
 
                                 {% endif %}
